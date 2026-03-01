@@ -11,12 +11,16 @@ const PORT = process.env.PORT || 3001;
 // API keys from environment variables (set in Render dashboard)
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
 const ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY;
+const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 
 if (!ANTHROPIC_API_KEY) {
     console.error('WARNING: ANTHROPIC_API_KEY environment variable not set!');
 }
 if (!ELEVENLABS_API_KEY) {
     console.error('WARNING: ELEVENLABS_API_KEY environment variable not set!');
+}
+if (!OPENAI_API_KEY) {
+    console.warn('NOTE: OPENAI_API_KEY not set — OpenAI TTS will not be available');
 }
 
 // Middleware
@@ -29,7 +33,8 @@ app.get('/', (req, res) => {
         status: 'I Speak Chess API Proxy is running',
         services: {
             anthropic: !!ANTHROPIC_API_KEY,
-            elevenlabs: !!ELEVENLABS_API_KEY
+            elevenlabs: !!ELEVENLABS_API_KEY,
+            openai: !!OPENAI_API_KEY
         }
     });
 });
@@ -171,6 +176,62 @@ app.get('/api/voices', async (req, res) => {
     } catch (error) {
         console.error('Voices list error:', error);
         res.status(500).json({ error: 'Failed to fetch voices' });
+    }
+});
+
+
+// ============================================
+// OPENAI TEXT-TO-SPEECH API PROXY
+// ============================================
+app.post('/api/tts-openai', async (req, res) => {
+    if (!OPENAI_API_KEY) {
+        return res.status(500).json({ error: 'OpenAI API key not configured' });
+    }
+
+    const { text, voice, model } = req.body;
+
+    if (!text || !voice) {
+        return res.status(400).json({ error: 'Missing required fields: text, voice' });
+    }
+
+    // Valid OpenAI TTS voices
+    const validVoices = ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'];
+    const selectedVoice = validVoices.includes(voice) ? voice : 'nova';
+
+    try {
+        const response = await fetch('https://api.openai.com/v1/audio/speech', {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${OPENAI_API_KEY}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                model: model || 'tts-1',
+                input: text,
+                voice: selectedVoice,
+                response_format: 'mp3'
+            })
+        });
+
+        if (!response.ok) {
+            const errorText = await response.text();
+            console.error('OpenAI TTS error:', response.status, errorText);
+            return res.status(response.status).json({
+                error: 'OpenAI TTS error',
+                details: errorText
+            });
+        }
+
+        res.set({
+            'Content-Type': 'audio/mpeg',
+            'Transfer-Encoding': 'chunked'
+        });
+
+        response.body.pipe(res);
+
+    } catch (error) {
+        console.error('OpenAI TTS proxy error:', error);
+        res.status(500).json({ error: 'Failed to call OpenAI TTS API' });
     }
 });
 
